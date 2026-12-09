@@ -29,6 +29,7 @@ Auto Read Story/Status WhatsApp adalah bot sederhana yang memungkinkan kamu meli
 10. **View Once**: Mengambil/mendownload foto, video, audio dari pesan yang hanya dapat dilihat sekali.
 11. **Multi Bahasa**: Mengubah bahasa pesan bot dan terminal dengan `#lang` (`id`/`en`).
 12. **Post Story**: Posting story/WhatsApp Status langsung dari bot — berupa teks, foto, video, atau audio. Bisa diposting ke semua kontak atau ke kontak tertentu saja. Kontak otomatis tersinkron dari HP kamu ke file `contacts.json`.
+13. **Group Status**: Posting status ke dalam grup (hanya terlihat oleh member grup) berupa teks, foto, video, atau audio, plus auto read/like status grup yang masuk.
 
 ## Instalasi :
 
@@ -95,6 +96,22 @@ Setelah login, bot akan otomatis mensinkronkan daftar kontak HP kamu ke file <st
    ```
    Story hanya akan terlihat oleh nomor yang kamu daftarkan (seperti fitur "Bagikan dengan kontak pilihanku" di WhatsApp). Tanpa daftar nomor, story terlihat oleh semua kontak yang tersinkron.
 5. **Cek daftar kontak** — ketik `#listkontak` untuk melihat jumlah kontak yang sudah tersinkron, atau `#listkontak budi` / `#listkontak 62812` untuk mencari kontak berdasarkan nama/nomor.
+
+## Posting group status (status grup) :
+
+Group status adalah status yang hanya bisa dilihat oleh member grup, seperti fitur "Bagikan ke grup" di WhatsApp.
+
+1. **Post story grup berupa teks** — ketik di dalam grup tujuan:
+   ```
+   #postgroupstory halo semua 👋
+   ```
+2. **Post story grup foto/video** — kirim foto/video di grup dengan caption `#postgroupstory`, atau reply foto/video dengan perintah `#postgroupstory`.
+3. **Post story grup audio** — reply pesan audio/voice note di grup dengan perintah `#postgroupstory`.
+4. **Post ke grup lain dari chat pribadi bot** — tambahkan nama grup setelah tanda `|`:
+   ```
+   #postgroupstory halo semua | nama grup
+   ```
+5. **Cek daftar grup** — ketik `#listgrup` untuk melihat daftar grup yang kamu ikuti, atau `#listgrup kerja` untuk mencari grup berdasarkan nama.
 <hr>
 
 ## Catatan

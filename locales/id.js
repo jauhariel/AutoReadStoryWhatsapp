@@ -195,6 +195,22 @@ Posting story foto/video dari pesan yang kamu reply
 \`#poststory teks | nomor1,nomor2\`
 Posting story yang hanya bisa dilihat oleh nomor yang kamu daftarkan
 
+Perintah Group Story:
+\`#postgroupstory teksnya\`
+Ketikan di dalam grup untuk posting story yang hanya bisa dilihat member grup itu
+
+\`#postgroupstory\` (reply foto/video di grup)
+Posting story grup berupa foto/video dari pesan yang kamu reply
+
+\`#postgroupstory teksnya | nama grup\`
+Posting story ke grup tertentu (ketik dari chat pribadi bot)
+
+\`#listgrup\`
+Menampilkan daftar grup yang kamu ikuti
+
+\`#listgrup namanya\`
+Mencari grup berdasarkan nama
+
 Perintah Kontak:
 \`#listkontak\`
 Menampilkan jumlah kontak yang sudah tersinkron ke bot
@@ -291,6 +307,41 @@ Catatan :
     }`,
   postStoryFail: (err) => `❌ Gagal posting story :\n${err}`,
 
+  // #postgroupstory
+  groupStoryHelp: `Cara pakai *#postgroupstory* :
+
+*1. Post story grup berupa teks :*
+Ketik di dalam grup tujuan:
+\`#postgroupstory halo semua\`
+
+*2. Post story grup foto/video :*
+Kirim foto/video di grup dengan caption \`#postgroupstory\`, atau reply foto/video dengan \`#postgroupstory\`
+(bisa ditambah caption : \`#postgroupstory captionnya\`)
+
+*3. Post story grup audio :*
+Reply pesan audio/voice note di grup dengan \`#postgroupstory\`
+
+*4. Post story ke grup lain dari chat pribadi :*
+\`#postgroupstory halo semua | nama grup\`
+
+Catatan :
+- Story grup hanya bisa dilihat oleh member grup tersebut
+- Ketik \`#listgrup\` untuk melihat daftar grup yang kamu ikuti`,
+  groupStorySuccess: (groupName) =>
+    `✅ Story grup berhasil di-post ke *${groupName}*!\n(Story hanya bisa dilihat oleh member grup tersebut)`,
+  groupStorySuccessLog: (kind, groupName) =>
+    `Berhasil posting story grup ${kind} ke ${groupName}`,
+  groupStoryNotFound: (query) =>
+    `Grup "*${query}*" tidak ditemukan.\n\nKetik \`#listgrup\` untuk melihat daftar grup yang kamu ikuti.`,
+  groupStoryAmbiguous: (query, list) =>
+    `Ada lebih dari satu grup yang cocok dengan "*${query}*" :\n\n${list}\n\nGunakan nama grup yang lebih spesifik.`,
+  groupList: (total, list) =>
+    `📚 Kamu mengikuti *${total}* grup (maksimal 30 ditampilkan) :\n\n${list}`,
+  groupListEmpty:
+    "Kamu belum mengikuti grup apa pun, atau daftar grup belum bisa diambil dari WhatsApp.",
+  groupSearchEmpty: (query) =>
+    `Tidak ada grup yang cocok dengan "*${query}*".`,
+
   // #listkontak
   contactCount: (total) =>
     `📚 Total *${total}* kontak tersinkron di bot.\n\nKetik \`#listkontak namanya\` untuk mencari kontak berdasarkan nama/nomor.\ncontoh : \`#listkontak budi\` atau \`#listkontak 62812\``,
@@ -330,4 +381,17 @@ Catatan :
     `Gagal mengunggah audio dari status audio dari *${name}* (${num}).`,
   textStatusViewedMsg: (name, num, liked, caption) =>
     `Status teks dari *${name}* (${num}) telah dilihat ${liked ? "dan disukai" : ""} dengan caption: "*${caption}*"`,
+
+  // group status (status di dalam grup)
+  groupStatusBlacklistedLog: (name, num) =>
+    `${name} (${num}) membuat status grup tapi karena ada di blacklist. Status tidak akan dilihat.`,
+  groupStatusNotWhitelistedLog: (name, num) =>
+    `${name} (${num}) membuat status grup tapi karena tidak ada di whitelist. Status tidak akan dilihat.`,
+  groupStatusViewedLog: (name, group, liked) =>
+    `Berhasil melihat ${liked ? "dan menyukai " : ""}status grup dari: ${name} di ${group}`,
+  groupStatusViewedMsg: (name, group, num, liked) =>
+    `Status grup dari *${name}* (${num}) di *${group}* telah dilihat ${liked ? "dan disukai" : ""}`,
+  groupStatusMediaCaption: (content, caption) =>
+    `${content} dengan caption : "*${caption}*"`,
+  groupStatusTextCaption: (caption) => `Teks status : "*${caption}*"`,
 };

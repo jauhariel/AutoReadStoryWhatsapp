@@ -1,4 +1,10 @@
-﻿const {
+﻿// Patch Baileys HARUS dijalankan sebelum paketnya di-require: patch menulis
+// ulang berkas di node_modules, dan itu hanya berpengaruh kalau modul belum
+// dimuat ke memori. Karena itu baris ini diletakkan paling atas.
+const { patchGroupStatusMedia } = require("./utils/baileysPatch");
+const patchResult = patchGroupStatusMedia();
+
+const {
   makeWASocket,
   DisconnectReason,
   useMultiFileAuthState,
@@ -8,6 +14,7 @@
   fetchLatestBaileysVersion,
   prepareWAMessageMedia,
   generateWAMessageFromContent,
+  normalizeMessageContent,
 } = require("@whiskeysockets/baileys");
 const pino = require("pino");
 const readline = require("readline");
@@ -19,6 +26,16 @@ const { randomBytes } = require("crypto");
 
 let useCode = true;
 let loggedInNumber;
+
+// laporkan hasil patch Baileys supaya kegagalan tidak diam-diam
+if (patchResult.applied) {
+  console.log("[patch] Baileys: status grup media diperbaiki (mediatype tidak lagi hilang).");
+} else if (!patchResult.alreadyPatched) {
+  console.error(
+    `[patch] Gagal memperbaiki status grup media: ${patchResult.reason}\n` +
+      "[patch] Status grup berupa gambar/video/audio mungkin tidak tampil.",
+  );
+}
 
 function logCuy(message, type = "green") {
   moment.locale(lang);
@@ -123,6 +140,13 @@ const notifyContactsSynced = async (sock) => {
     .catch(() => {});
 };
 
+// balas ke chat pribadi pemilik bot; quote hanya jika perintah dikirim dari chat pribadi
+const replyToOwner = async (sock, msg, text) => {
+  const ownerJid = `${loggedInNumber}@s.whatsapp.net`;
+  const options = msg.key.remoteJid === ownerJid ? { quoted: msg } : {};
+  await sock.sendMessage(ownerJid, { text }, options);
+};
+
 const statusPosterBusy = { value: false };
 
 // kirim pesan ke status/story: audio pakai sendMessage (sudah didukung),
@@ -172,6 +196,164 @@ const postStatus = async (sock, content, statusJidList) => {
 
   await sock.relayMessage("status@broadcast", message.message, options);
   return message.key.id;
+};
+
+// ===== group status =====
+// group status = status yang hanya bisa dilihat oleh member grup (bukan status@broadcast)
+const GROUP_CACHE_TTL_MS = 5 * 60 * 1000;
+let groupCache = { fetchedAt: 0, groups: [] };
+
+const getParticipatingGroups = async (sock, force = false) => {
+  if (!force && Date.now() - groupCache.fetchedAt < GROUP_CACHE_TTL_MS) {
+    return groupCache.groups;
+  }
+  try {
+    const participating = await sock.groupFetchAllParticipating();
+    groupCache = {
+      fetchedAt: Date.now(),
+      groups: Object.values(participating || {}),
+    };
+  } catch (error) {
+    logCuy(`Gagal mengambil daftar grup: ${error?.message || error}`, "red");
+    // pakai cache lama jika masih ada
+    if (groupCache.groups.length === 0) throw error;
+  }
+  return groupCache.groups;
+};
+
+const formatGroupList = (groups) =>
+  groups
+    .map((g) => `\u25CF ${g.subject || "-"} : ${g.id.split("@")[0]}`)
+    .join("\n");
+
+// cari grup berdasarkan id atau nama (exact dulu, lalu partial)
+const resolveGroup = async (sock, query) => {
+  const search = async (groups) => {
+    const q = query.trim();
+    const qLower = q.toLowerCase();
+    const qId = q.replace(/@g\.us$/i, "").replace(/\D/g, "");
+
+    const byId = groups.filter(
+      (g) =>
+        g.id === q ||
+        g.id.split("@")[0] === q ||
+        (qId && g.id.split("@")[0] === qId),
+    );
+    if (byId.length >= 1) return { matches: byId, exact: true };
+
+    const byExactName = groups.filter(
+      (g) => (g.subject || "").trim().toLowerCase() === qLower,
+    );
+    if (byExactName.length >= 1) return { matches: byExactName, exact: true };
+
+    const byName = groups.filter((g) =>
+      (g.subject || "").toLowerCase().includes(qLower),
+    );
+    return { matches: byName, exact: false };
+  };
+
+  let result = await search(await getParticipatingGroups(sock));
+  if (result.matches.length === 0) {
+    // mungkin baru join grup, ambil ulang daftar terbaru
+    result = await search(await getParticipatingGroups(sock, true));
+  }
+  return {
+    group: result.matches.length === 1 ? result.matches[0] : null,
+    matches: result.matches,
+    exact: result.exact,
+  };
+};
+
+const postGroupStatus = async (sock, groupJid, content) => {
+  if (content.audio) {
+    // voice note status grup; mimetype asli dipertahankan agar tampil sebagai rekaman
+    return sock.sendMessage(
+      groupJid,
+      {
+        audio: content.audio,
+        mimetype: content.mimetype || "audio/mp4",
+        ptt: true,
+      },
+      { groupStatus: true },
+    );
+  }
+
+  if (content.text) {
+    // status teks butuh warna & font seperti di WhatsApp
+    return sock.sendMessage(
+      groupJid,
+      { text: content.text },
+      { groupStatus: true, backgroundColor: "#1d6ef5", font: 1 },
+    );
+  }
+
+  const mediaType = content.image ? "image" : "video";
+  return sock.sendMessage(
+    groupJid,
+    { [mediaType]: content[mediaType], caption: content.caption },
+    { groupStatus: true },
+  );
+};
+
+// ambil konten story dari media yang dikirim/reply, audio yang direply, atau teks
+const extractStoryContent = async (msg, contentText) => {
+  const selfImage = msg.message.imageMessage;
+  const selfVideo = msg.message.videoMessage;
+  const quotedImage = msg.quoted?.quotedMessage?.imageMessage;
+  const quotedVideo = msg.quoted?.quotedMessage?.videoMessage;
+  const quotedAudio = msg.quoted?.quotedMessage?.audioMessage;
+
+  if (selfImage || selfVideo) {
+    // foto/video yang dikirim langsung dengan caption perintah
+    const buffer = await downloadMediaMessage(
+      msg,
+      "buffer",
+      {},
+      { logger: pino({ level: "fatal" }) },
+    );
+    return {
+      [selfImage ? "image" : "video"]: Buffer.from(buffer),
+      caption: contentText || undefined,
+    };
+  }
+
+  if (quotedImage || quotedVideo) {
+    const buffer = await downloadMediaMessage(
+      {
+        message: {
+          [quotedImage ? "imageMessage" : "videoMessage"]:
+            quotedImage || quotedVideo,
+        },
+        key: msg.quoted.key,
+      },
+      "buffer",
+      {},
+      { logger: pino({ level: "fatal" }) },
+    );
+    return {
+      [quotedImage ? "image" : "video"]: Buffer.from(buffer),
+      caption: contentText || undefined,
+    };
+  }
+
+  if (quotedAudio) {
+    const buffer = await downloadMediaMessage(
+      {
+        message: { audioMessage: quotedAudio },
+        key: msg.quoted.key,
+      },
+      "buffer",
+      {},
+      { logger: pino({ level: "fatal" }) },
+    );
+    return {
+      audio: Buffer.from(buffer),
+      mimetype: quotedAudio.mimetype || "audio/mp4",
+    };
+  }
+
+  if (contentText) return { text: contentText };
+  return null;
 };
 
 async function connectToWhatsApp() {
@@ -1107,56 +1289,9 @@ async function connectToWhatsApp() {
 
           // sumber konten: media yang dikirim/reply, audio yang direply, atau teks
           let content = null;
-          const selfImage = msg.message.imageMessage;
-          const selfVideo = msg.message.videoMessage;
-          const quotedImage = msg.quoted?.quotedMessage?.imageMessage;
-          const quotedVideo = msg.quoted?.quotedMessage?.videoMessage;
-          const quotedAudio = msg.quoted?.quotedMessage?.audioMessage;
 
           try {
-            if (selfImage || selfVideo) {
-              // foto/video yang dikirim langsung dengan caption #poststory
-              const buffer = await downloadMediaMessage(
-                msg,
-                "buffer",
-                {},
-                { logger: pino({ level: "fatal" }) },
-              );
-              content = {
-                [selfImage ? "image" : "video"]: Buffer.from(buffer),
-                caption: contentText || undefined,
-              };
-            } else if (quotedImage || quotedVideo) {
-              const buffer = await downloadMediaMessage(
-                {
-                  message: {
-                    [quotedImage ? "imageMessage" : "videoMessage"]:
-                      quotedImage || quotedVideo,
-                  },
-                  key: msg.quoted.key,
-                },
-                "buffer",
-                {},
-                { logger: pino({ level: "fatal" }) },
-              );
-              content = {
-                [quotedImage ? "image" : "video"]: Buffer.from(buffer),
-                caption: contentText || undefined,
-              };
-            } else if (quotedAudio) {
-              const buffer = await downloadMediaMessage(
-                {
-                  message: { audioMessage: quotedAudio },
-                  key: msg.quoted.key,
-                },
-                "buffer",
-                {},
-                { logger: pino({ level: "fatal" }) },
-              );
-              content = { audio: Buffer.from(buffer) };
-            } else if (contentText) {
-              content = { text: contentText };
-            }
+            content = await extractStoryContent(msg, contentText);
           } catch (error) {
             logCuy(`Error downloading media: ${error}`, "red");
             await sock.sendMessage(
@@ -1254,6 +1389,141 @@ async function connectToWhatsApp() {
           }
           break;
         }
+        case "postgroupstory": {
+          const inGroup = msg.key.remoteJid?.endsWith("@g.us");
+          const currentGroupJid = inGroup ? msg.key.remoteJid : null;
+
+          if (statusPosterBusy.value) {
+            await replyToOwner(sock, msg, t("postStoryBusy"));
+            break;
+          }
+
+          // format: #postgroupstory teksnya | nama/id grup (di chat pribadi)
+          // atau  : #postgroupstory teksnya (dikirim di dalam grup)
+          // segmen terakhir hanya dianggap nama grup jika benar-benar cocok dengan grup
+          const rawText = msg.text.replace(/^\S+/, "").trim();
+          const segments = rawText.split("|").map((s) => s.trim());
+          let contentText = rawText;
+          let targetGroup = null;
+
+          if (segments.length > 1 && segments[segments.length - 1]) {
+            const groupQuery = segments[segments.length - 1];
+            const { group, matches, exact } = await resolveGroup(
+              sock,
+              groupQuery,
+            ).catch(() => ({ group: null, matches: [], exact: false }));
+
+            // di dalam grup, hanya cocok persis yang dianggap target grup
+            const isTarget = group && (!currentGroupJid || exact);
+            if (isTarget) {
+              targetGroup = group;
+              contentText = segments.slice(0, -1).join(" | ").trim();
+            } else if (!currentGroupJid) {
+              // di chat pribadi, user jelas berniat menargetkan grup tertentu
+              const hint =
+                matches.length > 1
+                  ? t(
+                      "groupStoryAmbiguous",
+                      groupQuery,
+                      formatGroupList(matches.slice(0, 20)),
+                    )
+                  : t("groupStoryNotFound", groupQuery);
+              await replyToOwner(sock, msg, hint);
+              break;
+            }
+            // di dalam grup dengan nama tidak persis: "|" dianggap teks biasa
+          }
+
+          if (!targetGroup && currentGroupJid) {
+            const metadata = await sock
+              .groupMetadata(currentGroupJid)
+              .catch(() => null);
+            targetGroup = metadata
+              ? { id: metadata.id, subject: metadata.subject }
+              : { id: currentGroupJid, subject: currentGroupJid };
+          }
+
+          if (!targetGroup) {
+            await replyToOwner(sock, msg, t("groupStoryHelp"));
+            break;
+          }
+
+          // sumber konten: media yang dikirim/reply, audio yang direply, atau teks
+          let content = null;
+          try {
+            content = await extractStoryContent(msg, contentText);
+          } catch (error) {
+            logCuy(`Error downloading media: ${error}`, "red");
+            await replyToOwner(
+              sock,
+              msg,
+              t("postStoryFail", error?.message || error),
+            );
+            break;
+          }
+
+          if (!content) {
+            await replyToOwner(sock, msg, t("groupStoryHelp"));
+            break;
+          }
+
+          statusPosterBusy.value = true;
+          try {
+            await postGroupStatus(sock, targetGroup.id, content);
+            const kind = content.text
+              ? t("postStoryKindText")
+              : content.image
+                ? t("postStoryKindImage")
+                : content.audio
+                  ? t("postStoryKindAudio")
+                  : t("postStoryKindVideo");
+            logCuy(t("groupStorySuccessLog", kind, targetGroup.subject), "green");
+            await replyToOwner(
+              sock,
+              msg,
+              t("groupStorySuccess", targetGroup.subject),
+            );
+          } catch (error) {
+            logCuy(`Error posting group story: ${error}`, "red");
+            await replyToOwner(
+              sock,
+              msg,
+              t("postStoryFail", error?.message || error),
+            );
+          } finally {
+            statusPosterBusy.value = false;
+          }
+          break;
+        }
+        case "listgrup": {
+          const searchArg = (msg.args[0] || "").trim().toLowerCase();
+          const groups = await getParticipatingGroups(sock).catch(() => []);
+
+          if (groups.length === 0) {
+            await replyToOwner(sock, msg, t("groupListEmpty"));
+            break;
+          }
+
+          const matches = searchArg
+            ? groups.filter(
+                (g) =>
+                  (g.subject || "").toLowerCase().includes(searchArg) ||
+                  g.id.includes(searchArg.replace(/\D/g, "") || "\u0000"),
+              )
+            : groups;
+
+          if (matches.length === 0) {
+            await replyToOwner(sock, msg, t("groupSearchEmpty", searchArg));
+            break;
+          }
+
+          await replyToOwner(
+            sock,
+            msg,
+            t("groupList", matches.length, formatGroupList(matches.slice(0, 30))),
+          );
+          break;
+        }
       }
     }
 
@@ -1304,6 +1574,162 @@ async function connectToWhatsApp() {
           // );
           logCuy(t("notAdminLog", groupName), "yellow");
         }
+      }
+    }
+
+    // group status: status yang diposting di dalam grup
+    const isIncomingGroupStatus =
+      !msg.key.fromMe &&
+      !!msg.key.remoteJid?.endsWith("@g.us") &&
+      (msg.isGroupStatus === true ||
+        !!(
+          msg.message.groupStatusMessageV2?.message ||
+          msg.message.groupStatusMessage?.message
+        ));
+
+    if (isIncomingGroupStatus && autoReadStatus) {
+      // unwrap groupStatusMessageV2 agar tipe kontennya terbaca
+      const innerContent = normalizeMessageContent(msg.message);
+      if (!innerContent || innerContent.reactionMessage) return;
+      if (innerContent.protocolMessage) return;
+
+      const groupJid = msg.key.remoteJid;
+      const participantJid = msg.key.participant || msg.key.participantAlt || null;
+      if (!participantJid) return;
+
+      // pakai nomor telepon (bukan LID) agar blacklist/whitelist tetap bekerja
+      let authorJid = participantJid;
+      if (authorJid.includes("@lid")) {
+        const pnJid = await sock.signalRepository.lidMapping
+          .getPNForLID(authorJid)
+          .catch(() => null);
+        if (pnJid) authorJid = pnJid;
+      }
+
+      let senderNumber = authorJid.split("@")[0].split(":")[0];
+      let displaySendernumber = senderNumber;
+      const senderName = msg.pushName || t("unknown");
+
+      if (sensorNomor) {
+        displaySendernumber =
+          displaySendernumber.slice(0, 3) +
+          "****" +
+          displaySendernumber.slice(-2);
+      }
+
+      if (blackList.includes(senderNumber)) {
+        logCuy(
+          t("groupStatusBlacklistedLog", senderName, displaySendernumber),
+          "yellow",
+        );
+        return;
+      }
+
+      if (whiteList.length > 0 && !whiteList.includes(senderNumber)) {
+        logCuy(
+          t("groupStatusNotWhitelistedLog", senderName, displaySendernumber),
+          "yellow",
+        );
+        return;
+      }
+
+      const groupName =
+        (await sock
+          .groupMetadata(groupJid)
+          .then((m) => m.subject)
+          .catch(() => null)) || groupJid;
+
+      const emojiToReact = emojis[Math.floor(Math.random() * emojis.length)];
+
+      // tandai sudah dibaca
+      await sock.readMessages([msg.key]).catch(() => {});
+
+      if (autoLikeStatus) {
+        await sock
+          .sendMessage(
+            groupJid,
+            {
+              react: {
+                key: {
+                  remoteJid: groupJid,
+                  id: msg.key.id,
+                  participant: participantJid,
+                  fromMe: false,
+                },
+                text: emojiToReact,
+              },
+            },
+            { groupStatus: true },
+          )
+          .catch(() => {});
+      }
+
+      logCuy(
+        t("groupStatusViewedLog", senderName, groupName, autoLikeStatus),
+        "green",
+      );
+
+      const caption =
+        innerContent.imageMessage?.caption ||
+        innerContent.videoMessage?.caption ||
+        innerContent.extendedTextMessage?.text ||
+        t("noCaption");
+
+      let messageContent = t(
+        "groupStatusViewedMsg",
+        senderName,
+        groupName,
+        displaySendernumber,
+        autoLikeStatus,
+      );
+
+      if (downloadMediaStatus) {
+        const mediaMessage = {
+          message: innerContent,
+          key: msg.key,
+        };
+        const mediaKind = innerContent.imageMessage
+          ? "image"
+          : innerContent.videoMessage
+            ? "video"
+            : innerContent.audioMessage
+              ? "audio"
+              : null;
+
+        if (mediaKind) {
+          try {
+            const buffer = await downloadMediaMessage(
+              mediaMessage,
+              "buffer",
+              {},
+              { logger: pino({ level: "fatal" }) },
+            );
+
+            if (mediaKind === "audio") {
+              await sock.sendMessage(`${loggedInNumber}@s.whatsapp.net`, {
+                audio: Buffer.from(buffer),
+              });
+            } else {
+              await sock.sendMessage(`${loggedInNumber}@s.whatsapp.net`, {
+                [mediaKind]: Buffer.from(buffer),
+                caption: t("groupStatusMediaCaption", messageContent, caption),
+              });
+            }
+          } catch (error) {
+            logCuy(`Error uploading group status media: ${error}`, "red");
+            await sock.sendMessage(`${loggedInNumber}@s.whatsapp.net`, {
+              text: messageContent,
+            });
+          }
+        } else {
+          await sock.sendMessage(`${loggedInNumber}@s.whatsapp.net`, {
+            text: `${messageContent}\n\n${t("groupStatusTextCaption", caption)}`,
+          });
+        }
+      } else {
+        await sock.sendMessage(`${loggedInNumber}@s.whatsapp.net`, {
+          text: messageContent,
+        });
       }
     }
 

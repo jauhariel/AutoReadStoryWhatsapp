@@ -29,6 +29,7 @@ Auto Read Story/Status WhatsApp is a simple bot that lets you automatically view
 10. **View Once**: Retrieve/download photos, videos, and audio from view-once messages.
 11. **Multi-language**: Switch the bot & terminal language with `#lang` (`id`/`en`).
 12. **Post Story**: Post a WhatsApp Status/story directly from the bot — as text, photo, video, or audio. You can post it to all contacts or only to specific ones. Contacts are automatically synced from your phone into the `contacts.json` file.
+13. **Group Status**: Post a status inside a group (only visible to that group's members) as text, photo, video, or audio, plus automatic read/like for incoming group statuses.
 
 ## Installation :
 
@@ -95,6 +96,22 @@ After logging in, the bot automatically syncs your phone's contact list into the
    ```
    The story will only be visible to the numbers you listed (like WhatsApp's "Share with selected contacts" feature). Without a number list, the story is visible to all synced contacts.
 5. **Check your contacts** — type `#listkontak` to see how many contacts have been synced, or `#listkontak budi` / `#listkontak 62812` to search contacts by name/number.
+
+## Posting group status (group stories) :
+
+A group status is a status visible only to a group's members, like WhatsApp's "Share to group" feature.
+
+1. **Post a text group status** — type inside the target group:
+   ```
+   #postgroupstory hello everyone 👋
+   ```
+2. **Post a photo/video group status** — send a photo/video in the group with the caption `#postgroupstory`, or reply to one with `#postgroupstory`.
+3. **Post an audio group status** — reply to an audio/voice message in the group with `#postgroupstory`.
+4. **Post to another group from the bot's private chat** — add the group name after the `|` sign:
+   ```
+   #postgroupstory hello everyone | group name
+   ```
+5. **Check your groups** — type `#listgrup` to list the groups you have joined, or `#listgrup kerja` to search groups by name.
 <hr>
 
 ## Notes

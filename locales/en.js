@@ -195,6 +195,22 @@ Posts a photo/video story from the message you replied to
 \`#poststory text | number1,number2\`
 Posts a story visible only to the numbers you list
 
+Group story commands:
+\`#postgroupstory your text\`
+Type it inside a group to post a story visible only to that group's members
+
+\`#postgroupstory\` (reply to a photo/video in a group)
+Posts a group story from the photo/video you replied to
+
+\`#postgroupstory your text | group name\`
+Posts a story to a specific group (type it in the bot's private chat)
+
+\`#listgrup\`
+Shows the groups you have joined
+
+\`#listgrup name\`
+Searches groups by name
+
 Contacts command:
 \`#listkontak\`
 Shows how many contacts have been synced to the bot
@@ -295,6 +311,41 @@ Notes :
     }`,
   postStoryFail: (err) => `❌ Failed to post story :\n${err}`,
 
+  // #postgroupstory
+  groupStoryHelp: `How to use *#postgroupstory* :
+
+*1. Post a text group story :*
+Type inside the target group:
+\`#postgroupstory hello everyone\`
+
+*2. Post a photo/video group story :*
+Send a photo/video in the group with the caption \`#postgroupstory\`, or reply to one with \`#postgroupstory\`
+(you can add a caption : \`#postgroupstory your caption\`)
+
+*3. Post an audio group story :*
+Reply to an audio/voice message in the group with \`#postgroupstory\`
+
+*4. Post to another group from the private chat :*
+\`#postgroupstory hello everyone | group name\`
+
+Notes :
+- A group story is only visible to that group's members
+- Type \`#listgrup\` to see the groups you have joined`,
+  groupStorySuccess: (groupName) =>
+    `✅ Group story successfully posted to *${groupName}*!\n(only that group's members can see this story)`,
+  groupStorySuccessLog: (kind, groupName) =>
+    `Successfully posted a ${kind} group story to ${groupName}`,
+  groupStoryNotFound: (query) =>
+    `Group "*${query}*" not found.\n\nType \`#listgrup\` to see the groups you have joined.`,
+  groupStoryAmbiguous: (query, list) =>
+    `More than one group matches "*${query}*" :\n\n${list}\n\nUse a more specific group name.`,
+  groupList: (total, list) =>
+    `📚 You have joined *${total}* groups (showing max 30) :\n\n${list}`,
+  groupListEmpty:
+    "You haven't joined any groups yet, or the group list could not be fetched from WhatsApp.",
+  groupSearchEmpty: (query) =>
+    `No group matches "*${query}*".`,
+
   // #listkontak
   contactCount: (total) =>
     `📚 *${total}* contacts synced to the bot.\n\nType \`#listkontak name\` to search contacts by name/number.\nexample : \`#listkontak budi\` or \`#listkontak 62812\``,
@@ -336,4 +387,17 @@ Notes :
     `Failed to upload the audio from the audio status of *${name}* (${num}).`,
   textStatusViewedMsg: (name, num, liked, caption) =>
     `The text status from *${name}* (${num}) has been viewed ${liked ? "and liked" : ""} with caption: "*${caption}*"`,
+
+  // group status (status posted inside a group)
+  groupStatusBlacklistedLog: (name, num) =>
+    `${name} (${num}) posted a group status but is on the blacklist. The status won't be viewed.`,
+  groupStatusNotWhitelistedLog: (name, num) =>
+    `${name} (${num}) posted a group status but is not on the whitelist. The status won't be viewed.`,
+  groupStatusViewedLog: (name, group, liked) =>
+    `Successfully viewed ${liked ? "and liked " : ""}the group status from: ${name} in ${group}`,
+  groupStatusViewedMsg: (name, group, num, liked) =>
+    `The group status from *${name}* (${num}) in *${group}* has been viewed ${liked ? "and liked" : ""}`,
+  groupStatusMediaCaption: (content, caption) =>
+    `${content} with caption: "*${caption}*"`,
+  groupStatusTextCaption: (caption) => `Status text: "*${caption}*"`,
 };
