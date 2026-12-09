@@ -13,6 +13,11 @@ module.exports = {
   numberIntlFormat:
     "Nomor harus menggunakan format internasional lengkap dengan kode negara!\nContoh : Indonesia 628123456789, Malaysia 60123456789\nSilakan masukkan nomor wangsaf kembali!.",
   pairingCodeNotice: "\nCek notifikasi wangsafmu dan masukin kode login wangsaf:",
+  pairingCodeFail: (err) => `Gagal meminta pairing code: ${err}`,
+  pairingSocketTimeout:
+    "Koneksi ke wangsaf tidak terbuka, pairing code tidak bisa diminta.",
+  qrFallback:
+    "Silakan login menggunakan qrcode: jalankan ulang bot lalu pilih n, atau tunggu qrcode muncul di terminal.",
   qrInstructions:
     "Buka wangsafmu lalu klik titik tiga di kanan atas kemudian klik perangkat tertaut setelah itu Silahkan scan QR code dibawah untuk login ke wangsaf",
   invalidInput: 'Input tidak valid. Silakan masukkan "y" atau "n".',

@@ -18,6 +18,7 @@ const {
 } = require("@whiskeysockets/baileys");
 const pino = require("pino");
 const readline = require("readline");
+const qrcode = require("qrcode-terminal");
 const fs = require("fs");
 const path = require("path");
 const colors = require("colors");
@@ -356,28 +357,17 @@ const extractStoryContent = async (msg, contentText) => {
   return null;
 };
 
-async function connectToWhatsApp() {
-  const sessionPath = path.join(__dirname, "sessions");
-  const sessionExists =
-    fs.existsSync(sessionPath) && fs.readdirSync(sessionPath).length > 0;
+// ===== alur login =====
+// true setelah pengguna memilih mode login, supaya pertanyaan tidak diulang
+// saat koneksi reconnect.
+let loginModeChosen = false;
+let qrInstructionsShown = false;
 
-  const { state, saveCreds } = await useMultiFileAuthState("sessions");
-  const { version, isLatest } = await fetchLatestBaileysVersion();
-
-  const sock = makeWASocket({
-    version,
-    logger: pino({ level: "silent" }),
-    auth: state,
-    printQRInTerminal: !useCode,
-    defaultQueryTimeoutMs: undefined,
-    keepAliveIntervalMs: 30000,
-    browser: Browsers.macOS("Chrome"),
-    shouldSyncHistoryMessage: () => true,
-    syncFullHistory: true,
-    generateHighQualityLinkPreview: true,
-  });
-
-  if (useCode && !sessionExists) {
+// tanya bahasa & mode login. Dijalankan SEBELUM socket dibuat: kalau socket
+// dibuat lebih dulu lalu pengguna memilih QR, socket lama tetap hidup dan
+// bersaing dengan socket baru untuk file sesi yang sama.
+const askLoginMode = () =>
+  new Promise((resolve) => {
     const rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout,
@@ -393,53 +383,111 @@ async function connectToWhatsApp() {
       updateConfig("language", lang);
       logCuy(t("langChangedLog", lang), "blue");
       logCuy(t("loginPrompt"), "cyan"); // pesan untuk yang menggunakan panel
-      askPairingCode();
-    });
 
-    const askPairingCode = () => {
-      rl.question(
-        t("pairingQuestion").yellow.bold,
-        async (answer) => {
-          if (answer.toLowerCase() === "y" || answer.trim() === "") {
-            logCuy(t("enterNumberNote"), "cyan"); // pesan untuk yang menggunakan panel
-            const askWaNumber = () => {
-              rl.question(
-                t("enterNumberPrompt").yellow.bold,
-                async (waNumber) => {
-                  if (!/^\d+$/.test(waNumber)) {
-                    logCuy(t("numberDigitsOnly"), "red");
-                    askWaNumber();
-                  } else {
-                    const code = await sock.requestPairingCode(
-                      waNumber,
-                      "AUTOREAD",
-                    );
-                    console.log(
-                      t("pairingCodeNotice").blue.bold,
-                      code.bold.red,
-                    );
-                    rl.close();
-                  }
-                },
-              );
-            };
-            askWaNumber();
-          } else if (answer.toLowerCase() === "n") {
-            useCode = false;
-            logCuy(t("qrInstructions"), "cyan");
-            connectToWhatsApp();
+      const askPairingCode = () => {
+        rl.question(t("pairingQuestion").yellow.bold, (answer) => {
+          const choice = answer.trim().toLowerCase();
+          if (choice === "y" || choice === "") {
             rl.close();
+            resolve(true); // pakai pairing code
+          } else if (choice === "n") {
+            rl.close();
+            resolve(false); // pakai QR
           } else {
             logCuy(t("invalidInput"), "red");
             askPairingCode();
           }
-        },
-      );
-    };
+        });
+      };
+      askPairingCode();
+    });
+  });
+
+// requestPairingCode mengirim stanza lewat WebSocket, jadi tunggu sampai
+// koneksi benar-benar terbuka sebelum memintanya.
+const waitForSocketOpen = async (sock, timeoutMs = 20000) => {
+  const startedAt = Date.now();
+  while (!sock.ws?.isOpen) {
+    if (Date.now() - startedAt > timeoutMs) {
+      throw new Error(t("pairingSocketTimeout"));
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+};
+
+async function connectToWhatsApp() {
+  const sessionPath = path.join(__dirname, "sessions");
+  const sessionExists =
+    fs.existsSync(sessionPath) && fs.readdirSync(sessionPath).length > 0;
+
+  const { state, saveCreds } = await useMultiFileAuthState("sessions");
+  const { version, isLatest } = await fetchLatestBaileysVersion();
+
+  // Tanyakan mode login sebelum socket dibuat, hanya saat pertama kali login.
+  if (!sessionExists && !loginModeChosen) {
+    useCode = await askLoginMode();
+    loginModeChosen = true;
+  }
+
+  const sock = makeWASocket({
+    version,
+    logger: pino({ level: "silent" }),
+    auth: state,
+    defaultQueryTimeoutMs: undefined,
+    keepAliveIntervalMs: 30000,
+    browser: Browsers.macOS("Chrome"),
+    shouldSyncHistoryMessage: () => true,
+    syncFullHistory: true,
+    generateHighQualityLinkPreview: true,
+  });
+
+  // minta pairing code setelah socket terbuka, bukan saat masih menghubung
+  if (useCode && !sessionExists) {
+    waitForSocketOpen(sock)
+      .then(async () => {
+        const rl = readline.createInterface({
+          input: process.stdin,
+          output: process.stdout,
+        });
+        logCuy(t("enterNumberNote"), "cyan"); // pesan untuk yang menggunakan panel
+
+        const askWaNumber = () => {
+          rl.question(t("enterNumberPrompt").yellow.bold, async (waNumber) => {
+            if (!/^\d+$/.test(waNumber)) {
+              logCuy(t("numberDigitsOnly"), "red");
+              askWaNumber();
+              return;
+            }
+            try {
+              const code = await sock.requestPairingCode(waNumber, "AUTOREAD");
+              console.log(t("pairingCodeNotice").blue.bold, code.bold.red);
+            } catch (error) {
+              logCuy(t("pairingCodeFail", error?.message || error), "red");
+            }
+            rl.close();
+          });
+        };
+        askWaNumber();
+      })
+      .catch((error) => {
+        logCuy(t("pairingCodeFail", error?.message || error), "red");
+        logCuy(t("qrFallback"), "yellow");
+      });
   }
 
   sock.ev.on("connection.update", async (update) => {
-    const { connection, lastDisconnect } = update;
+    const { connection, lastDisconnect, qr } = update;
+
+    // Baileys 7.x tidak lagi mencetak QR sendiri (printQRInTerminal deprecated);
+    // QR dikirim lewat event connection.update dan harus kita render manual.
+    if (qr && !useCode) {
+      if (!qrInstructionsShown) {
+        logCuy(t("qrInstructions"), "cyan");
+        qrInstructionsShown = true;
+      }
+      qrcode.generate(qr, { small: true });
+    }
+
     if (connection === "close") {
       const shouldReconnect =
         lastDisconnect.error?.output.statusCode !== DisconnectReason.loggedOut;

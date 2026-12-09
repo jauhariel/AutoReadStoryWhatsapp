@@ -13,6 +13,11 @@ module.exports = {
   numberIntlFormat:
     "The number must use the full international format with the country code!\nExample : Indonesia 628123456789, Malaysia 60123456789\nPlease enter your WhatsApp number again.",
   pairingCodeNotice: "\nCheck your WhatsApp notifications and enter this login code:",
+  pairingCodeFail: (err) => `Failed to request a pairing code: ${err}`,
+  pairingSocketTimeout:
+    "The connection to WhatsApp is not open, the pairing code cannot be requested.",
+  qrFallback:
+    "Please log in using a QR code: restart the bot and choose n, or wait for the QR code to appear in the terminal.",
   qrInstructions:
     "Open WhatsApp, tap the three dots in the top right corner, then tap Linked devices. After that, scan the QR code below to log in to WhatsApp",
   invalidInput: 'Invalid input. Please enter "y" or "n".',
