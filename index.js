@@ -141,11 +141,12 @@ const notifyContactsSynced = async (sock) => {
     .catch(() => {});
 };
 
-// balas ke chat pribadi pemilik bot; quote hanya jika perintah dikirim dari chat pribadi
+// balas ke chat pribadi pemilik bot, mengutip pesan perintahnya.
+// Quote dari grup ke chat pribadi didukung: Baileys mengisi contextInfo.remoteJid
+// dengan chat asal kutipan, sehingga WhatsApp menampilkan pesan yang dibalas.
 const replyToOwner = async (sock, msg, text) => {
   const ownerJid = `${loggedInNumber}@s.whatsapp.net`;
-  const options = msg.key.remoteJid === ownerJid ? { quoted: msg } : {};
-  await sock.sendMessage(ownerJid, { text }, options);
+  await sock.sendMessage(ownerJid, { text }, { quoted: msg });
 };
 
 const statusPosterBusy = { value: false };
